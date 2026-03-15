@@ -1,8 +1,6 @@
 # DoomFilter
 
-A Chrome extension that blocks or hides subsets of videos on the web based on their content.
-
-A Chrome extension that blocks or hides subsets of videos on the web based on their content.
+A Chrome extension that hides, blocks, or selectively allows videos based on user-defined concepts, categories, and formats.
 
 Initial target: **YouTube on Chrome desktop**.
 Future targets: TikTok web and Instagram web.
@@ -24,8 +22,10 @@ Very few tools can block **types of videos** like:
 - gossip/drama bait
 - thirst-trap content
 - low-value Shorts
+- a recurring online series you do not want in your feed
 
-The goal of this project is to let a user define a set of **disallowed content categories**, then automatically hide or block matching videos before they get watched.
+The goal is to let a user define a **content policy** made of blocked concepts and optional allowed concepts, then automatically filter videos before they get watched.
+Those concepts can be narrow or broad: "crypto hype", "ragebait politics", "online series", "podcast clips", or "software development learning videos".
 
 ## Core idea
 
@@ -41,17 +41,20 @@ For each video or feed item, the extension collects lightweight metadata such as
 It then runs a decision pipeline:
 
 1. **Rules first**
+   - allowed channels
    - blocked channels
+   - allowed keywords / regex
    - blocked keywords / regex
    - blocked formats (for example Shorts)
 2. **Classifier second**
    - send metadata to an LLM or smaller classifier
-   - compare against user-defined disallowed categories
+   - compare against user-defined blocked and allowed concepts
 3. **Action**
    - hide item
    - blur item
    - block playback page
    - allow with warning
+   - in allow-only mode, hide items that do not match the allow list
 
 ## MVP scope
 
@@ -61,7 +64,7 @@ It then runs a decision pipeline:
 - YouTube web only
 - Feed item analysis
 - Watch page blocking
-- User-managed blocked categories
+- User-managed concepts and policy mode
 - Simple rule engine
 - Optional LLM classification for uncertain cases
 - Local allow/block override buttons
@@ -80,6 +83,8 @@ It then runs a decision pipeline:
 - As a user, I want to hide videos that look like crypto or trading hype.
 - As a user, I want to block outrage-politics content while still allowing normal news.
 - As a user, I want to block “grindset” or “sigma discipline” content.
+- As a user, I want to block a recurring online series even if individual videos use different titles.
+- As a user, I want to only see software development learning videos in my feed.
 - As a user, I want to click **Block more like this** on a bad recommendation.
 - As a user, I want to click **Allow this channel** when the blocker gets it wrong.
 
@@ -99,7 +104,7 @@ Runs on YouTube pages and:
 
 - detects feed tiles and watch pages
 - extracts metadata from DOM / page data
-- sends candidate items for classification
+- sends candidate items for rule evaluation and API classification
 - applies UI changes (hide, blur, overlay, block screen)
 
 ### 2. Background service worker
@@ -109,7 +114,7 @@ Responsible for:
 - receiving classification requests
 - caching prior decisions
 - calling local rules engine
-- optionally calling remote classifier APIs
+- calling the classifier API when rules are not decisive
 - storing settings
 
 ### 3. Rules engine
@@ -126,12 +131,13 @@ Fast deterministic checks:
 ### 4. Classifier
 
 Second-pass decision maker when rules are not enough.
+In the current plan, this is API-backed rather than fully local.
 
-Possible implementations:
+Likely implementation:
 
-- hosted LLM API
-- local small model
-- fine-tuned classifier later
+- a hosted LLM or classifier API
+- a thin server layer if you want prompt management, auth, or caching outside the extension
+- a more specialized classifier later if needed
 
 Expected output:
 
@@ -148,9 +154,12 @@ Expected output:
 
 The user should be able to define:
 
-- disallowed categories
-- category descriptions
-- examples of content to block
+- blocked concepts or categories
+- allowed concepts or categories
+- short descriptions
+- examples of content to block or allow
+- filter mode (`blocklist` or `allow-only`)
+- API configuration if the chosen provider requires it
 - strictness level
 - channels to always allow
 - channels to always block
@@ -179,8 +188,8 @@ video-content-blocker/
       client.ts
       cache.ts
     options/
-      index.html
-      index.ts
+      App.tsx
+      index.tsx
     shared/
       types.ts
       storage.ts
@@ -199,9 +208,16 @@ Block immediately if:
 - title/description matches blocked keywords or regex
 - item is a blocked format (for example Shorts)
 
+Allow immediately if:
+
+- channel is allowlisted
+- title/description matches allowed keywords or regex
+
+If allow-only mode is enabled and no allow rule matches, hide the item unless the classifier later decides it fits an allowed concept.
+
 ### Phase 2: semantic classification
 
-If no rule decides the result, classify using:
+If no rule decides the result, call the classifier API with:
 
 - title
 - description
@@ -211,7 +227,8 @@ If no rule decides the result, classify using:
 
 Prompt shape:
 
-- list user’s disallowed categories
+- list the user’s blocked concepts
+- list the user’s allowed concepts, if any
 - include short definitions and examples
 - ask for `allow`, `block`, or `unsure`
 - require structured JSON
@@ -225,7 +242,7 @@ Support actions like:
 - Always block this channel
 - This was blocked incorrectly
 
-Later this can improve prompts, rules, or fine-tuned classifiers.
+Later this can improve prompts, rules, or the API-backed classifier.
 
 ## Important design choices
 
@@ -267,15 +284,15 @@ Combining them gives a practical system instead of an expensive toy.
 
 ## Privacy model
 
-Ideal default:
+Planned default:
 
 - process simple rules locally
-- only send metadata to a model when necessary
+- only send metadata to the classifier API when necessary
 - never send full browsing history unless explicitly enabled
 - do not send video frames in v1
 - cache decisions locally
 
-If remote APIs are used, document clearly:
+Because the classifier will use an API, document clearly:
 
 - what is sent
 - when it is sent
@@ -286,6 +303,7 @@ If remote APIs are used, document clearly:
 
 - Titles/descriptions can be vague or misleading
 - LLM false positives may block useful videos
+- Allow-only mode may hide too much if metadata is sparse
 - Platform DOM changes can break extraction
 - YouTube pages vary by surface and experiment buckets
 - Classification latency can make feed UX awkward if not cached
@@ -296,6 +314,7 @@ A good v1 should let a user:
 
 - block Shorts entirely
 - block at least 2–5 custom content categories
+- optionally run in an allow-only mode for at least one custom concept
 - see blocked items disappear or blur reliably in the home feed
 - block watch-page playback for matching videos
 - manually override wrong decisions
@@ -306,7 +325,7 @@ A good v1 should let a user:
 
 - YouTube web only
 - rules engine
-- optional LLM classification
+- API-backed classification
 - hide/blur/block actions
 - settings page
 
@@ -336,25 +355,29 @@ A good v1 should let a user:
 
 - **TypeScript**
 - **Chrome Extension Manifest V3**
-- **Vite** or **Plasmo** for extension development
-- optional backend only if remote classification is needed
+- **Plasmo** for extension scaffolding, bundling, and packaging
+- **React** for the options page and any popup/settings UI
+- an API integration for classification, optionally behind a thin backend you control
 
-If you want the fastest start, use **Plasmo + TypeScript**.
+If you want the fastest start, use **Plasmo + React + TypeScript**.
+That gives you familiar React UI development while Plasmo handles the extension-specific parts.
 
 ## Open questions
 
 - Should the default action be hide, blur, or warn?
 - Should the classifier run on every tile, or only visible tiles?
 - Should transcripts be fetched proactively or only on watch pages?
-- Should users define categories in plain English, or choose from templates?
+- Should users define concepts in plain English, or choose from templates?
+- Should allow-only mode hide unknown items immediately, or warn first?
 - How aggressive should caching be?
 - Should “allow” decisions expire over time?
 
-## Example disallowed categories
+## Example policy concepts
 
 ```json
 [
   {
+    "list": "block",
     "name": "hustle-bro productivity slop",
     "description": "Content that glorifies extreme discipline, empty optimisation, sigma/grindset framing, or performative productivity advice.",
     "examples": [
@@ -365,12 +388,33 @@ If you want the fastest start, use **Plasmo + TypeScript**.
     ]
   },
   {
+    "list": "block",
     "name": "crypto hype",
     "description": "Speculative or sensational crypto/trading content intended to trigger FOMO rather than educate.",
     "examples": [
       "100x coin",
       "buy before it explodes",
       "this altcoin will make you rich"
+    ]
+  },
+  {
+    "list": "block",
+    "name": "online series",
+    "description": "A recurring show, challenge, or serialized content line that the user wants hidden regardless of whether it is good or bad in a general sense.",
+    "examples": [
+      "episode 12 of a creator's ongoing challenge series",
+      "weekly recap show",
+      "part 3 of the same recurring format"
+    ]
+  },
+  {
+    "list": "allow",
+    "name": "software development learning videos",
+    "description": "Tutorials, engineering explainers, code walkthroughs, debugging sessions, and other videos watched primarily to learn software development.",
+    "examples": [
+      "React performance tutorial",
+      "building a Chrome extension step by step",
+      "debugging a TypeScript app"
     ]
   }
 ]
@@ -384,10 +428,5 @@ Build the smallest useful version:
 2. extract title + channel
 3. apply simple keyword/channel rules
 4. hide matched tiles
-5. add an options page for blocked terms
+5. add an options page for blocked and allowed terms
 6. add LLM classification only after the rules path works
-
-## Notes for publishing
-
-This README was drafted inside a private OpenClaw workspace.
-If this project is going to a public GitHub repo, create the repo outside this private workspace (for example under `~/code/`) and copy only the project files you actually want public.
